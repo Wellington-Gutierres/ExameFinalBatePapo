@@ -24,7 +24,6 @@ app.use(session({
 app.use(cookieParser());
 app.use(express.urlencoded({ extended: true }));
 
-// =================== MIDDLEWARE ===================
 
 function estaAutenticado(requisicao, resposta, proximo) {
     if (requisicao.session?.logado) {
@@ -34,7 +33,6 @@ function estaAutenticado(requisicao, resposta, proximo) {
     }
 }
 
-// =================== LOGIN ===================
 
 app.get("/login", (requisicao, resposta) => {
     const ultimoAcesso = requisicao.cookies?.ultimoAcesso || "Nunca acessou";
@@ -121,7 +119,6 @@ app.get("/logout", (requisicao, resposta) => {
     resposta.redirect("/login");
 });
 
-// =================== MENU PRINCIPAL ===================
 
 app.get("/", estaAutenticado, (requisicao, resposta) => {
     const ultimoAcesso = requisicao.cookies?.ultimoAcesso || "Não disponível";
@@ -177,7 +174,6 @@ app.get("/", estaAutenticado, (requisicao, resposta) => {
     resposta.end();
 });
 
-// =================== CADASTRO DE USUÁRIOS ===================
 
 app.get("/cadastroUsuario", estaAutenticado, (requisicao, resposta) => {
     resposta.write(`
@@ -370,7 +366,6 @@ app.get("/listaUsuarios", estaAutenticado, (requisicao, resposta) => {
     resposta.end();
 });
 
-// =================== BATE-PAPO ===================
 
 app.get("/batepapo", estaAutenticado, (requisicao, resposta) => {
     resposta.write(`
