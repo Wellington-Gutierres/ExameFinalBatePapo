@@ -1,22 +1,59 @@
 import express from 'express';
 import session from 'express-session';
 import cookieParser from 'cookie-parser';
+import { RedisStore } from 'connect-redis';
+import { createClient } from 'redis';
 
 const host = '0.0.0.0';
 const porta = 3000;
+const isProduction = process.env.NODE_ENV === 'production';
+const sessionSecret = process.env.SESSION_SECRET;
 
 const app = express();
+
+if (!sessionSecret || sessionSecret.length < 32) {
+    throw new Error('SESSION_SECRET deve conter pelo menos 32 caracteres.');
+}
+
+app.set('trust proxy', isProduction ? 1 : false);
 
 var listaUsuarios = [];
 var listaMensagens = [];
 
+const redisClient = process.env.REDIS_URL
+    ? createClient({ url: process.env.REDIS_URL })
+    : null;
+
+if (isProduction && !redisClient) {
+    throw new Error('REDIS_URL deve estar configurada em produção.');
+}
+
+if (redisClient) {
+    redisClient.on('error', (erro) => {
+        console.error('Erro na conexão com Redis:', erro);
+    });
+    await redisClient.connect();
+} else {
+    console.warn('REDIS_URL não configurada; usando sessões em memória apenas em desenvolvimento.');
+}
+
+const sessionStore = redisClient
+    ? new RedisStore({ client: redisClient, prefix: 'batepapo:sess:' })
+    : undefined;
+
+const cookieSecurityOptions = {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: 'lax'
+};
+
 app.use(session({
-    secret: 'Ch4v3S3cr3t4B4t3P4p0',
-    resave: true,
-    saveUninitialized: true,
+    ...(sessionStore ? { store: sessionStore } : {}),
+    secret: sessionSecret,
+    resave: false,
+    saveUninitialized: false,
     cookie: {
-        secure: false,
-        httpOnly: true,
+        ...cookieSecurityOptions,
         maxAge: 1000 * 60 * 30
     }
 }));
@@ -69,15 +106,30 @@ app.get("/login", (requisicao, resposta) => {
     resposta.end();
 });
 
-app.post("/login", (requisicao, resposta) => {
+app.post("/login", (requisicao, resposta, proximo) => {
     const email = requisicao.body.email;
     const senha = requisicao.body.senha;
 
     if (email === "admin@teste.com.br" && senha === "admin") {
-        requisicao.session.logado = true;
-        const dataUltimoAcesso = new Date();
-        resposta.cookie("ultimoAcesso", dataUltimoAcesso.toLocaleString(), { maxAge: 1000 * 60 * 60 * 24 * 30, httpOnly: true });
-        resposta.redirect("/");
+        requisicao.session.regenerate((erro) => {
+            if (erro) {
+                return proximo(erro);
+            }
+
+            requisicao.session.logado = true;
+            requisicao.session.save((erroAoSalvar) => {
+                if (erroAoSalvar) {
+                    return proximo(erroAoSalvar);
+                }
+
+                const dataUltimoAcesso = new Date();
+                resposta.cookie("ultimoAcesso", dataUltimoAcesso.toLocaleString(), {
+                    ...cookieSecurityOptions,
+                    maxAge: 1000 * 60 * 60 * 24 * 30
+                });
+                resposta.redirect("/");
+            });
+        });
     } else {
         resposta.write(`
             <html lang="pt-br">
@@ -114,9 +166,15 @@ app.post("/login", (requisicao, resposta) => {
     }
 });
 
-app.get("/logout", (requisicao, resposta) => {
-    requisicao.session.destroy();
-    resposta.redirect("/login");
+app.get("/logout", (requisicao, resposta, proximo) => {
+    requisicao.session.destroy((erro) => {
+        if (erro) {
+            return proximo(erro);
+        }
+
+        resposta.clearCookie('connect.sid', cookieSecurityOptions);
+        resposta.redirect("/login");
+    });
 });
 
 
